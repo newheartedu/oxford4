@@ -443,12 +443,36 @@
         
         const speakWord = (text, rate = 1) => {
             if (speechSynthesizer.speaking) speechSynthesizer.cancel(); 
+            if (voices.length === 0) setVoice(); // 確保語音庫已載入
+            
             const utterance = new SpeechSynthesisUtterance(text);
-            const preferred = ['Google US English', 'Samantha', 'Alex'];
-            let selected = preferred.map(n => voices.find(v => v.name === n)).find(Boolean) || voices.find(v => v.lang === 'en-US');
-            utterance.voice = selected || null;
+            
+            // 強制優先選擇高品質的美式英語 (US) 語音引擎
+            const preferredVoices = [
+                'Google US English', 
+                'Microsoft Zira - English (United States)', 
+                'Microsoft Mark - English (United States)',
+                'Microsoft David - English (United States)',
+                'Samantha', 
+                'Alex', 
+                'Fred'
+            ];
+            
+            let selectedVoice = null;
+            for (const name of preferredVoices) {
+                selectedVoice = voices.find(v => v.name === name);
+                if (selectedVoice) break;
+            }
+            
+            // 若都沒找到，則退而求其次找任何標記為 en-US 的聲音
+            if (!selectedVoice) {
+                selectedVoice = voices.find(v => v.lang === 'en-US' && !v.localService) || voices.find(v => v.lang === 'en-US');
+            }
+            
+            utterance.voice = selectedVoice || null;
             utterance.lang = 'en-US';
             utterance.rate = rate;
+            utterance.pitch = 1.05; // 稍微調高一點點音調，讓發音聽起來比較有精神
             speechSynthesizer.speak(utterance);
         };
         
@@ -470,6 +494,61 @@
         const playShootSound = () => { playTone(400, 'square', 0.05, 0.05); };
         const playExplodeSound = () => { playTone(100, 'sawtooth', 0.2, 0.2); };
         const playCoinSound = () => { playTone(900, 'sine', 0.1); setTimeout(() => playTone(1200, 'sine', 0.2), 100); };
+
+        // --- 新增：自然發音 (Phonics) 的 TTS 轉換字典 ---
+        // 針對美式發音引擎優化拼寫，避免使用重複字母 (如 aa, mm) 導致系統變成拼字發音
+        const phonicsSounds = {
+            // 短 a 改回 "a" 以觸發短音 /æ/ (依賴語音引擎的基礎設定)
+            "a": "a", "b": "buh", "c": "kuh", "d": "duh", "e": "eh", "f": "fuh", "g": "guh", 
+            "h": "huh", "i": "ih", "j": "juh", "k": "kuh", "l": "luh", "m": "muh", "n": "nuh", 
+            "o": "aw", "p": "puh", "q": "kwuh", "r": "ruh", "s": "suh", "t": "tuh", "u": "uh", 
+            "v": "vuh", "w": "wuh", "x": "ks", "y": "yuh", "z": "zuh",
+            // 雙子音與混合音 (Book 4 範圍)
+            "bl": "bluh", "cl": "cluh", "br": "bruh", "cr": "cruh", "fl": "fluh", "gl": "gluh",
+            "fr": "fruh", "gr": "gruh", "pl": "pluh", "sl": "sluh", "dr": "druh", "tr": "truh",
+            "sm": "smuh", "sn": "snuh", "sp": "spuh", "sw": "swuh", "st": "stuh",
+            "sh": "shh", "ch": "chuh", "th": "thuh", "ph": "fuh", "wh": "wuh", "tch": "chuh",
+            "ng": "ung", "nk": "unk", "nd": "nduh", "nt": "ntuh", "lt": "ltuh", "mp": "mpuh",
+            "sk": "skuh", "sc": "skuh", "spr": "spruh", "str": "struh", "spl": "spluh", "squ": "skwuh",
+            "ck": "kuh", "qu": "kwuh",
+            // 母音群
+            "ee": "ee", "ea": "ee", "ai": "ay", "ay": "ay", "oa": "oh",
+            "ou": "ow", "ow": "ow", "oo": "ooh", "oi": "oy", "oy": "oy",
+            "ar": "ar", "er": "er", "ir": "er", "or": "or", "ur": "er"
+        };
+
+        window.speakPhonics = function(chunk, isSilent, word = '') {
+            if (isSilent) return; // 字尾 e 或特殊情況不發音
+            
+            let c = chunk.toLowerCase();
+            let w = word.toLowerCase();
+            let soundText = phonicsSounds[c] || chunk;
+            
+            // 針對特定單字的上下文做發音特例處理 (Context-Aware)
+            if (c === 'y') {
+                if (w === 'fly') soundText = 'eye'; // fly 的 y 念「愛」(eye)
+                else if (w === 'city') soundText = 'ee'; // city 的 y 念 (ee)
+            } 
+            else if (c === 'o') {
+                // globe 等單字長 o 音念「喔嗚」(oh)
+                const longO = ['globe', 'rose', 'smoke', 'phone'];
+                if (longO.includes(w)) soundText = 'oh';
+            }
+            else if (c === 'm') {
+                // 依照要求，broom 等字尾 m 改念 /母/ (muh)
+                if (w === 'broom' || w === 'drum' || w === 'swim' || w === 'ice cream') {
+                    soundText = 'muh';
+                }
+            }
+            else if (c === 'i') {
+                // 補充處理其他長母音例外，例如 smile 的 i 念 eye
+                const longI = ['smile', 'bride', 'rice', 'ice cream', 'slide', 'white', 'giant'];
+                if (longI.includes(w)) soundText = 'eye';
+            }
+            
+            // 速度調為 1.1，讓 "buh"、"bluh" 等模擬拼寫唸起來更短促乾脆，符合自然發音的感覺
+            speakWord(soundText, 1.1); 
+        };
 
         function showFuelMessage(msg) {
             const el = document.getElementById('feedback-message');
@@ -603,14 +682,17 @@
             const w = words[currentIndex];
             const chunks = getPhonicsChunks(w.word);
             
-            let chunkHtml = chunks.map(c => {
+            let chunkHtml = chunks.map((c, idx) => {
                 let colorClass = 'text-purple-700 bg-purple-100 border-purple-300';
                 // 簡單上色：母音群標紅，子音標藍，字尾e標灰
-                if (c === 'e' && chunks[chunks.length-1] === 'e') colorClass = 'text-gray-400 bg-gray-100 border-gray-200'; // magic E
+                let isSilentE = (c === 'e' && idx === chunks.length - 1 && chunks.length > 1);
+                
+                if (isSilentE) colorClass = 'text-gray-400 bg-gray-100 border-gray-200'; // magic E
                 else if (/[aeiouy]/.test(c)) colorClass = 'text-red-600 bg-red-50 border-red-200';
                 else if (c.length > 1) colorClass = 'text-blue-700 bg-blue-50 border-blue-200';
                 
-                return `<span class="inline-block px-4 py-2 m-1 text-3xl font-black rounded-xl border-2 cursor-pointer hover:scale-110 transition-transform ${colorClass}" onclick="speakWord('${c}')">${c}</span>`;
+                // 更新：將當前單字 (w.word) 傳遞給 speakPhonics 函式，作為判斷發音的依據
+                return `<span class="inline-block px-4 py-2 m-1 text-3xl font-black rounded-xl border-2 cursor-pointer hover:scale-110 transition-transform ${colorClass}" onclick="speakPhonics('${c}', ${isSilentE}, '${w.word}')">${c}</span>`;
             }).join('');
 
             gameArea.innerHTML = `
